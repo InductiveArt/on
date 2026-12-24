@@ -1,15 +1,16 @@
 # on
 
-1. Chart OCI destination
-   - Base path: oci://ghcr.io/<owner>/charts, held in one workflow variable (CHART_REGISTRY), nowhere else.
-   - Chart name: ontology-platform (not "platform"): published as oci://ghcr.io/<owner>/charts/ontology-platform:X.Y.Z.
-   - Images: ghcr.io/<owner>/ontology-platform-<component>, referenced in the chart by digest.
-   - The registry is private: the kind cluster and Argo CD pull with credentials from a Kubernetes Secret; document the Secret name in values, never a value in the repo.
-   - Do not publish yet: wait for <owner> to be confirmed.
+Agreed on the four points, with one correction and an order.
 
-2. Packages versioned from tag: option 1.
-   - ontology-sdk and ontology-cli take their version from the git tag through the build backend's VCS plugin.
-   - Every internal ort-* package keeps version = "0.0.0" in its pyproject, like Chart.yaml: they ship only inside images and never carry a release version.
-   - SDK compatibility stays governed by its CONTRACT number; the package version only says which release it came from.
+Correction to point 3:
+- No separate function-invocation history route. A function execution is a run in the existing run history: kind=function, name=<package>.<function>, with resolved version, digest, outcome, duration, and the parent run (the action or automation run that called it). Read through GET /runs?kind=function&name=... and GET /runs/{id}. One history, one shape.
+- Worker liveness: the worker writes a heartbeat (timestamp) every few seconds; the existing GET /health reports {api: ok, worker: {last_seen, ok}} with ok = last_seen within a threshold. No new endpoint. The smoke check asserts worker.ok from /health; it never reads the database.
+- Tests: an action calling a function produces a function run whose parent is the action run and whose digest matches the published version; stopping the worker turns worker.ok false within the threshold.
 
-Check: building ontology-sdk from a checkout of tag v0.1.0 yields version 0.1.0; every ort-* pyproject reads 0.0.0; grep the workflows for ghcr.io and find it only in CHART_REGISTRY and the image base.
+Order:
+1. Point 3 first: the upgrade scenario's digest check and the smoke check both read it.
+2. Point 1 next (independent).
+3. Point 2's code may land now; it logs skipped-by-absence until a previous release exists and first runs for real at v0.2.0.
+4. Point 4 waits for the first release, which waits for the registry owner to be confirmed. Do not set CHART_REGISTRY or publish before that.
+
+Commit each with a clean gate.
