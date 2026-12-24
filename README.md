@@ -1,16 +1,26 @@
 # on
 
-Agreed on the four points, with one correction and an order.
+Option 3: one runs table, kind-specific detail beside it.
 
-Correction to point 3:
-- No separate function-invocation history route. A function execution is a run in the existing run history: kind=function, name=<package>.<function>, with resolved version, digest, outcome, duration, and the parent run (the action or automation run that called it). Read through GET /runs?kind=function&name=... and GET /runs/{id}. One history, one shape.
-- Worker liveness: the worker writes a heartbeat (timestamp) every few seconds; the existing GET /health reports {api: ok, worker: {last_seen, ok}} with ok = last_seen within a threshold. No new endpoint. The smoke check asserts worker.ok from /health; it never reads the database.
-- Tests: an action calling a function produces a function run whose parent is the action run and whose digest matches the published version; stopping the worker turns worker.ok false within the threshold.
+Schema (rewrite, no migration: nothing is released yet, and v0.1.0 must ship with this shape so the upgrade scenario never has to carry two id spaces):
+- runs: id (identity), kind (sync | pipeline | action | function), name, status, author, version, digest, parent_id -> runs.id (nullable), queued_at, started_at, finished_at.
+- job_run_details: run_id -> runs.id, sync and pipeline specifics now in job_runs.
+- action_edits: run_id -> runs.id, the edit ledger undo reads, now in the action ledger.
+- Delete job_runs and the action ledger's own id sequence. One id space.
 
-Order:
-1. Point 3 first: the upgrade scenario's digest check and the smoke check both read it.
-2. Point 1 next (independent).
-3. Point 2's code may land now; it logs skipped-by-absence until a previous release exists and first runs for real at v0.2.0.
-4. Point 4 waits for the first release, which waits for the registry owner to be confirmed. Do not set CHART_REGISTRY or publish before that.
+Behaviour:
+- GET /runs?kind=&name= and GET /runs/{id} read runs only. One lookup, no kind branch.
+- Queue: worker claims from runs where kind in (sync, pipeline) and status = queued, SKIP LOCKED, unchanged otherwise.
+- Action and function runs are inserted already finished (they run synchronously). A function run's parent_id is the action or automation run that called it.
+- POST /runs/{id}/undo stays; refused with 409 for any kind but action.
 
-Commit each with a clean gate.
+Health: keep /healthz (chart probes and smoke use it).
+- Its status code reflects the API alone: a dead worker must never make Kubernetes restart API pods.
+- Its body adds worker: {last_seen, ok}, ok = heartbeat within the threshold. The worker writes the heartbeat.
+- The smoke check asserts body.worker.ok; probes keep reading the status code only.
+
+Tests:
+- a sync run and an action run never share an id; GET /runs/{id} returns each with its kind.
+- an action calling a function: the function run's parent_id is the action run's id, digest matches the published version.
+- POST /runs/{id}/undo on a sync run -> 409.
+- stop the worker: /healthz stays 200, body.worker.ok turns false within the threshold.
